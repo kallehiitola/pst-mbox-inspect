@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""pst-mbox-inspect: Fast, zero-dependency offline inspector for Outlook PST/OST, MBOX, EML, and Google Takeout archives."""
+
+import argparse
+import collections
+import email
+import email.policy
+import email.utils
+import json
+import os
+import struct
+import sys
+import tarfile
+import zipfile
+
+VERSION = "0.1.0"
+PST_MAGIC = b"!BDN"
+OUTLOOK_ANSI_LIMIT_GB = 2.0
+OUTLOOK_UNICODE_DEFAULT_GB = 50.0
+
+
+def fmt_bytes(n: int) -> str:
+    units = ["B", "KB", "MB", "GB", "TB"]
+    v = float(n)
+    for u in units:
+        if v < 1024.0 or u == units[-1]:
+            return f"{v:.2f} {u}" if u != "B" else f"{int(v)} B"
+        v /= 1024.0
+    return f"{n} B"
+
+
+def inspect_pst_ost(path: str, size: int) -> dict:
+    with open(path, "rb") as f:
+        header = f.read(564)
+    if len(header) < 514 or header[:4] != PST_MAGIC:
+        return {
+            "format": "pst_or_ost",
+            "valid_signature": False,
+            "size_bytes": size,
+            "size_human": fmt_bytes(size),
+            "warning": "Missing Outlook !BDN header signature (file may be truncated, corrupted, or not a PST/OST).",
+        }
+
+    w_ver = struct.unpack_from("<H", header, 10)[0]
+    if w_ver in (14, 15):
+        pst_type = "ANSI (legacy Outlook 97-2002)"
+        limit_gb = OUTLOOK_ANSI_LIMIT_GB
+        crypt_offset = 461
+    elif w_ver in (23, 36):
+        pst_type = "Unicode (Outlook 2003+)"
+        limit_gb = OUTLOOK_UNICODE_DEFAULT_GB
+        crypt_offset = 513
+    else:
+        pst_type = f"Unknown version ({w_ver})"
+        limit_gb = OUTLOOK_UNICODE_DEFAULT_GB
+        crypt_offset = 513
+
+    crypt_byte = header[crypt_offset] if len(header) > crypt_offset else 0
+    crypt_map = {0: "none", 1: "compressible (permute)", 2: "high (cyclic)"}
+    encryption = crypt_map.get(crypt_byte, f"other ({crypt_byte})")
+
+    size_gb = size / (1024.0 ** 3)
+    pct = (size_gb / limit_gb) * 100.0 if limit_gb else 0.0
+    if size_gb >= limit_gb:
+        risk = f"CRITICAL: Exceeds Outlook default {limit_gb:.0f} GB limit ({size_gb:.2f} GB)."
+    elif pct >= 80.0:
+        risk = f"WARNING: At {pct:.0f}% of Outlook default {limit_gb:.0f} GB limit."
+    else:
+        risk = f"OK: Under Outlook default {limit_gb:.0f} GB limit ({pct:.1f}%)."
+
+    return {
+        "format": "ost" if path.lower().endswith(".ost") else "pst",
+        "valid_signature": True,
+        "pst_version": w_ver,
+        "pst_type": pst_type,
+        "encoding": encryption,
+        "size_bytes": size,
+        "size_human": fmt_bytes(size),
+        "outlook_default_limit_gb": limit_gb,
+        "outlook_limit_status": risk,
+    }
+
+
+def inspect_mbox(path: str, size: int, max_messages: int = 0) -> dict:
+    msg_count = 0
+    gmail_label_msgs = 0
+    domains = collections.Counter()
+    earliest = None
+    latest = None
+    in_headers = False
+
+    with open(path, "rb") as f:
+        for line in f:
+            if line.startswith(b"From "):
+                msg_count += 1
+                in_headers = True
+                if max_messages and msg_count > max_messages:
+                    break
+                continue
+            if not in_headers:
+                continue
+            if line in (b"\n", b"\r\n"):
+                in_headers = False
+                continue
+            low = line.lower()
+            if low.startswith(b"from:"):
+                val = line[5:].decode("utf-8", errors="replace").strip()
+                _, addr = email.utils.parseaddr(val)
+                if "@" in addr:
+                    domains[addr.split("@", 1)[1].lower()] += 1
+            elif low.startswith(b"date:"):
+                val = line[5:].decode("utf-8", errors="replace").strip()
+                try:
+                    dt = email.utils.parsedate_to_datetime(val)
+                    if dt is not None:
+                        iso = dt.strftime("%Y-%m-%d")
+                        if earliest is None or iso < earliest:
+                            earliest = iso
+                        if latest is None or iso > latest:
+                            latest = iso
+                except Exception:
+                    pass
+            elif low.startswith(b"x-gmail-labels:"):
+                gmail_label_msgs += 1
+
+    return {
+        "format": "mbox",
+        "size_bytes": size,
+        "size_human": fmt_bytes(size),
+        "message_count": msg_count,
+        "date_range": {"earliest": earliest, "latest": latest},
+        "gmail_labeled_messages": gmail_label_msgs,
+        "top_sender_domains": [{"domain": d, "count": c} for d, c in domains.most_common(5)],
+    }
+
+
+def inspect_eml(path: str, size: int) -> dict:
+    with open(path, "rb") as f:
+        msg = email.message_from_binary_file(f, policy=email.policy.default)
+    attachments = 0
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.get_content_disposition() == "attachment" or part.get_filename():
+                attachments += 1
+    return {
+        "format": "eml",
+        "size_bytes": size,
+        "size_human": fmt_bytes(size),
+        "from": str(msg.get("From", "")),
+        "to": str(msg.get("To", "")),
+        "date": str(msg.get("Date", "")),
+        "subject": str(msg.get("Subject", "")),
+        "attachment_count": attachments,
+    }
+
+
+def inspect_archive_container(path: str, size: int) -> dict:
+    mail_exts = (".pst", ".ost", ".mbox", ".mbx", ".eml", ".msg")
+    entries = []
+    if path.lower().endswith(".zip"):
+        with zipfile.ZipFile(path, "r") as z:
+            for info in z.infolist():
+                if info.filename.lower().endswith(mail_exts):
+                    entries.append({"name": info.filename, "uncompressed_bytes": info.file_size, "size_human": fmt_bytes(info.file_size)})
+        fmt = "zip"
+    else:
+        with tarfile.open(path, "r:*") as t:
+            for m in t.getmembers():
+                if m.isfile() and m.name.lower().endswith(mail_exts):
+                    entries.append({"name": m.name, "uncompressed_bytes": m.size, "size_human": fmt_bytes(m.size)})
+        fmt = "tgz"
+    return {
+        "format": fmt,
+        "size_bytes": size,
+        "size_human": fmt_bytes(size),
+        "mail_files_found": len(entries),
+        "mail_files": entries[:20],
+    }
+
+
+def inspect_file(path: str, max_messages: int = 0) -> dict:
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"File not found: {path}")
+    size = os.path.getsize(path)
+    low = path.lower()
+    if low.endswith((".pst", ".ost")):
+        res = inspect_pst_ost(path, size)
+    elif low.endswith((".mbox", ".mbx")):
+        res = inspect_mbox(path, size, max_messages=max_messages)
+    elif low.endswith(".eml"):
+        res = inspect_eml(path, size)
+    elif low.endswith((".zip", ".tgz", ".tar.gz")):
+        res = inspect_archive_container(path, size)
+    else:
+        with open(path, "rb") as f:
+            head = f.read(16)
+        if head.startswith(PST_MAGIC):
+            res = inspect_pst_ost(path, size)
+        elif head.startswith(b"From "):
+            res = inspect_mbox(path, size, max_messages=max_messages)
+        else:
+            res = {"format": "unknown", "size_bytes": size, "size_human": fmt_bytes(size)}
+    res["path"] = path
+    return res
+
+
+def print_human(res: dict) -> None:
+    print(f"File:   {res['path']}")
+    print(f"Format: {res['format'].upper()} ({res['size_human']})")
+    if "pst_type" in res:
+        print(f"Type:   {res['pst_type']} (encoding: {res['encoding']})")
+        print(f"Health: {res['outlook_limit_status']}")
+    elif "warning" in res:
+        print(f"Warn:   {res['warning']}")
+    if "message_count" in res:
+        dr = res["date_range"]
+        print(f"Msgs:   {res['message_count']} (dates: {dr['earliest'] or '?'} to {dr['latest'] or '?'})")
+        if res["gmail_labeled_messages"]:
+            print(f"Gmail:  {res['gmail_labeled_messages']} messages with X-Gmail-Labels")
+        if res["top_sender_domains"]:
+            top = ", ".join(f"{x['domain']} ({x['count']})" for x in res["top_sender_domains"])
+            print(f"Top:    {top}")
+    if "subject" in res:
+        print(f"From:   {res['from']}")
+        print(f"Date:   {res['date']}")
+        print(f"Subj:   {res['subject']}")
+        print(f"Attach: {res['attachment_count']}")
+    if "mail_files_found" in res:
+        print(f"Inside: {res['mail_files_found']} mailbox files")
+        for item in res["mail_files"]:
+            print(f"  - {item['name']} ({item['size_human']})")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="pst-mbox-inspect",
+        description="Offline health and metadata inspector for Outlook PST/OST, MBOX, EML, and Google Takeout archives.",
+    )
+    ap.add_argument("files", nargs="+", help="One or more .pst, .ost, .mbox, .eml, .zip, or .tgz archive files")
+    ap.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    ap.add_argument("--max-messages", type=int, default=0, help="Stop scanning MBOX after N messages (0 = full scan)")
+    ap.add_argument("--version", action="version", version=f"pst-mbox-inspect {VERSION}")
+    args = ap.parse_args(argv)
+
+    results = []
+    for path in args.files:
+        results.append(inspect_file(path, max_messages=args.max_messages))
+
+    if args.json:
+        print(json.dumps(results[0] if len(results) == 1 else results, indent=2))
+    else:
+        for i, r in enumerate(results):
+            if i:
+                print("-" * 50)
+            print_human(r)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
