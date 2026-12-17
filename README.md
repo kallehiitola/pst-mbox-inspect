@@ -61,3 +61,6 @@ pst-mbox-inspect --json archive.pst takeout.mbox
 ## License
 
 MIT — maintained by [Ludoitte Oy](https://www.evermail.ai/?utm_source=github-pst-mbox-inspect).
+- [Technical reference: Outlook PST & OST size limits, orphaned OST recovery, and large Takeout MBOX](docs/outlook-pst-ost-limits-and-orphaned-ost.md)
+- [How to open an orphaned Outlook OST file without Exchange](https://www.evermail.ai/guides/open-orphaned-ost-file-without-exchange?utm_source=github-pst-mbox-inspect)
+- [Google Takeout email file too big to open](https://www.evermail.ai/guides/google-takeout-email-too-big-to-open?utm_source=github-pst-mbox-inspect)
