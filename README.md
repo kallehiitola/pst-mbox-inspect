@@ -42,7 +42,8 @@ pst-mbox-inspect archive.pst
 
 You see whether the file has a valid Outlook header, whether it is the old ANSI format (2 GB limit) or Unicode (50 GB default limit), and how much room is left. This tool does **not** read the emails inside a PST or OST. For that:
 
-- **Without installing anything:** [upload the PST to Evermail](https://www.evermail.ai/guides/open-large-pst-file?utm_source=github-pst-mbox-inspect) and search it in your browser, on Windows or Mac, with no Outlook. Files are processed in the EU.
+- **To read the emails, with nothing to install:** open the file in [Evermail's free PST and OST viewer](https://www.evermail.ai/formats/pst?utm_source=github-pst-mbox-inspect). It reads the file inside your browser, on Windows, Mac or Linux, and shows the folders and emails. No Outlook, no account, no upload.
+- **To search every email or convert the file:** [upload the PST to Evermail](https://www.evermail.ai/guides/open-large-pst-file?utm_source=github-pst-mbox-inspect). Files are processed in the EU.
 - **On your own computer:** `readpst` from [libpst](https://www.five-ten-sg.com/libpst/) turns a PST into MBOX files, which this viewer then opens: `readpst -r -o out archive.pst`
 
 ## Install
@@ -65,6 +66,7 @@ python pst-mbox-inspect/bin/pst-mbox-inspect --list mail.mbox
 | You want to | Use |
 |---|---|
 | Find or read a few emails in a big MBOX or Takeout ZIP, offline | This viewer |
+| Read a PST, OST or MBOX file in the browser, with no install and no upload | [Evermail's free viewer](https://www.evermail.ai/formats/pst?utm_source=github-pst-mbox-inspect) |
 | Look inside an MBOX or Takeout ZIP in the browser, with no install | [Evermail's free MBOX inspector](https://www.evermail.ai/tools/mbox-checker?utm_source=github-pst-mbox-inspect) (the file stays on your computer) |
 | Search years of PST, OST or MBOX mail again and again, or together with colleagues | [Evermail](https://www.evermail.ai/guides/open-large-mbox-file?utm_source=github-pst-mbox-inspect): upload once, search in the browser |
 | Ask Claude about the mail in an old archive | [Evermail's MCP server](https://www.evermail.ai/guides/connect-ai-to-gmail-takeout-and-pst?utm_source=github-pst-mbox-inspect) |
