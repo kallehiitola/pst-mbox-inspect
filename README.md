@@ -50,8 +50,7 @@ You see whether the file has a valid Outlook header, whether it is the old ANSI 
 **macOS and Linux (Homebrew)**
 
 ```sh
-brew tap kallehiitola/evermail
-brew install pst-mbox-inspect
+brew install kallehiitola/evermail/pst-mbox-inspect
 ```
 
 **Windows, or without Homebrew.** You need [Python](https://www.python.org/downloads/) 3.9 or newer.
