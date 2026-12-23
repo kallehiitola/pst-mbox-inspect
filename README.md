@@ -56,11 +56,13 @@ pst-mbox-inspect --json archive.pst takeout.mbox
 - [How to open a large PST file without Outlook](https://www.evermail.ai/guides/open-large-pst-file?utm_source=github-pst-mbox-inspect)
 - [How to open a PST file on Mac without Outlook](https://www.evermail.ai/guides/open-pst-file-on-mac?utm_source=github-pst-mbox-inspect)
 - [How to open and search a large MBOX file](https://www.evermail.ai/guides/open-large-mbox-file?utm_source=github-pst-mbox-inspect)
+- [Convert PST to PDF online](https://www.evermail.ai/convert/pst-to-pdf?utm_source=github-pst-mbox-inspect): pick emails from an Outlook file and save up to 200 as one PDF
+- [Convert MBOX to PDF online](https://www.evermail.ai/convert/mbox-to-pdf?utm_source=github-pst-mbox-inspect): the same for Gmail, Google Takeout, Thunderbird and Apple Mail files
 - [Connect Claude to Gmail Takeout or Outlook PST via MCP](https://www.evermail.ai/guides/connect-ai-to-gmail-takeout-and-pst?utm_source=github-pst-mbox-inspect)
+- [Technical reference: Outlook PST & OST size limits, orphaned OST recovery, and large Takeout MBOX](docs/outlook-pst-ost-limits-and-orphaned-ost.md)
+- [How to open an orphaned Outlook OST file without Exchange](https://www.evermail.ai/guides/open-orphaned-ost-file-without-exchange?utm_source=github-pst-mbox-inspect)
+- [Google Takeout email file too big to open](https://www.evermail.ai/guides/google-takeout-email-too-big-to-open?utm_source=github-pst-mbox-inspect)
 
 ## License
 
 MIT — maintained by [Ludoitte Oy](https://www.evermail.ai/?utm_source=github-pst-mbox-inspect).
-- [Technical reference: Outlook PST & OST size limits, orphaned OST recovery, and large Takeout MBOX](docs/outlook-pst-ost-limits-and-orphaned-ost.md)
-- [How to open an orphaned Outlook OST file without Exchange](https://www.evermail.ai/guides/open-orphaned-ost-file-without-exchange?utm_source=github-pst-mbox-inspect)
-- [Google Takeout email file too big to open](https://www.evermail.ai/guides/google-takeout-email-too-big-to-open?utm_source=github-pst-mbox-inspect)
