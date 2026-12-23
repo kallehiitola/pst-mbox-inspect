@@ -1,22 +1,33 @@
 #!/usr/bin/env python3
-"""pst-mbox-inspect: Fast, zero-dependency offline inspector for Outlook PST/OST, MBOX, EML, and Google Takeout archives."""
+"""pst-mbox-inspect: open, search and save emails from MBOX files and Google Takeout archives of any size, and check Outlook PST/OST files. Offline, no dependencies."""
 
 import argparse
 import collections
+import contextlib
 import email
+import email.header
 import email.policy
 import email.utils
+import html
 import json
 import os
+import re
+import shlex
 import struct
 import sys
 import tarfile
 import zipfile
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PST_MAGIC = b"!BDN"
 OUTLOOK_ANSI_LIMIT_GB = 2.0
 OUTLOOK_UNICODE_DEFAULT_GB = 50.0
+BLOCK = 4 * 1024 * 1024
+# A message starts at a "From " line with a weekday and a time; a sentence that starts with "From " does not.
+SEPARATOR = re.compile(rb"From .*\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b.*\d\d:\d\d")
+# One MIME part: its boundary line, its headers, and a base64 body.
+BASE64_PART = re.compile(rb"(\n--[^\n]+\n(?:[^\r\n]+\r?\n)+\r?\n)([A-Za-z0-9+/=\r\n]+)")
+PART_KIND = re.compile(rb"(?im)^content-type:[ \t]*([a-z]+)")
 
 
 def fmt_bytes(n: int) -> str:
@@ -81,6 +92,178 @@ def inspect_pst_ost(path: str, size: int) -> dict:
     }
 
 
+def is_separator(line: bytes, loose: bool) -> bool:
+    return line.startswith(b"From ") and (loose or SEPARATOR.match(line) is not None)
+
+
+def iter_messages(f):
+    """Yield each message of an MBOX stream as bytes, separator line included. Holds one message plus one block."""
+    buf = f.readline()
+    if not buf.startswith(b"From "):
+        return
+    loose = not is_separator(buf, False)
+    start = scan = 0
+    while True:
+        i = buf.find(b"\nFrom ", scan)
+        end = buf.find(b"\n", i + 1) if i >= 0 else -1
+        if end < 0:
+            more = f.read(BLOCK)
+            if more:
+                scan = (i if i >= 0 else max(start, len(buf) - 6)) - start
+                buf, start = buf[start:] + more, 0
+                continue
+            if i < 0:
+                yield buf[start:]
+                return
+            end = len(buf)
+        if is_separator(buf[i + 1:end], loose):
+            yield buf[start:i + 1]
+            start = i + 1
+        scan = i + 1
+
+
+@contextlib.contextmanager
+def open_mailbox(path: str):
+    """The MBOX file itself, or the largest one inside a Google Takeout ZIP or TGZ, read without unpacking it to disk."""
+    low = path.lower()
+    if low.endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            found = [i for i in z.infolist() if i.filename.lower().endswith((".mbox", ".mbx"))]
+            if not found:
+                raise ValueError(f"No MBOX file inside {path}")
+            best = max(found, key=lambda i: i.file_size)
+            with z.open(best) as f:
+                yield f, best.filename
+    elif low.endswith((".tgz", ".tar.gz")):
+        with tarfile.open(path, "r:*") as t:
+            found = [m for m in t.getmembers() if m.isfile() and m.name.lower().endswith((".mbox", ".mbx"))]
+            if not found:
+                raise ValueError(f"No MBOX file inside {path}")
+            best = max(found, key=lambda m: m.size)
+            with t.extractfile(best) as f:
+                yield f, best.name
+    else:
+        with open(path, "rb") as f:
+            if f.read(5) != b"From ":
+                raise ValueError(f"{path} is not an MBOX file or a Google Takeout ZIP or TGZ")
+            f.seek(0)
+            yield f, os.path.basename(path)
+
+
+def clean(text: str) -> str:
+    """Mail text is untrusted: drop control characters so it cannot send escape codes to the terminal."""
+    return "".join(c for c in text if c in "\n\t" or c.isprintable())
+
+
+def header(msg, name: str) -> str:
+    try:
+        value = str(email.header.make_header(email.header.decode_header(str(msg.get(name, "")))))
+    except (LookupError, ValueError):
+        value = str(msg.get(name, ""))
+    return " ".join(clean(value.replace("\n", " ")).split())
+
+
+def body_text(msg) -> str:
+    """The plain text of a message; its HTML as text when it has no plain part."""
+    plain, rich = [], []
+    for part in msg.walk():
+        kind = part.get_content_type()
+        if kind not in ("text/plain", "text/html") or part.get_filename():
+            continue
+        data = part.get_payload(decode=True) or b""
+        try:
+            text = data.decode(part.get_content_charset() or "utf-8", "replace")
+        except LookupError:
+            text = data.decode("utf-8", "replace")
+        if kind == "text/plain":
+            plain.append(text)
+        else:
+            text = re.sub(r"(?is)<(style|script)\b.*?</\1>", " ", text)
+            rich.append(html.unescape(re.sub(r"(?s)<[^>]*>", " ", text)))
+    return clean("\n".join(plain or rich).replace("\r\n", "\n"))
+
+
+def parse(raw: bytes):
+    return email.message_from_bytes(raw.split(b"\n", 1)[1] if b"\n" in raw else b"")
+
+
+def without_files(raw: bytes) -> bytes:
+    """The message with the contents of its attached files left out (names stay): search does not read them."""
+    def keep(m):
+        kind = PART_KIND.search(m[1])
+        is_file = kind and kind[1].lower() not in (b"text", b"multipart", b"message") and b"base64" in m[1].lower()
+        return m[1] + b"\n" if is_file else m[0]
+    return BASE64_PART.sub(keep, raw)
+
+
+def file_names(msg) -> list:
+    return [clean(str(p.get_filename())) for p in msg.walk() if p.get_filename()]
+
+
+def row(n: int, msg) -> dict:
+    try:
+        day = email.utils.parsedate_to_datetime(str(msg.get("Date", ""))).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, IndexError):
+        day = ""
+    return {"number": n, "date": day, "from": header(msg, "From"), "to": header(msg, "To"), "subject": header(msg, "Subject"), "attachments": file_names(msg)}
+
+
+def find_messages(f, query: str = "", sender: str = "", since: str = "", until: str = ""):
+    """Yield (number, message, row) for every message with all the words; "quoted words" stay together."""
+    words = [w.lower() for w in shlex.split(query)]
+    for n, raw in enumerate(iter_messages(f), 1):
+        msg = parse(without_files(raw))
+        r = row(n, msg)
+        if sender.lower() not in r["from"].lower() or (since and r["date"] < since) or (until and (not r["date"] or r["date"] > until)):
+            continue
+        if words:
+            head = " ".join([r["from"], r["to"], header(msg, "Cc"), r["subject"], *r["attachments"]]).lower()
+            missing = [w for w in words if w not in head]
+            if missing:
+                text = " ".join(body_text(msg).lower().split())
+                if any(w not in text for w in missing):
+                    continue
+        yield n, msg, r
+
+
+def read_mail(args) -> int:
+    with open_mailbox(args.files[0]) as (f, name):
+        print(f"Mailbox: {clean(name)}", file=sys.stderr)
+        if args.show or args.save:
+            wanted = set(args.show or []) | set(args.save or [])
+            left = set(wanted)
+            for n, raw in enumerate(iter_messages(f), 1):
+                if n not in left:
+                    continue
+                left.discard(n)
+                if n in (args.show or []):
+                    msg = parse(raw)
+                    for h in ("From", "To", "Cc", "Date", "Subject"):
+                        if msg.get(h):
+                            print(f"{h}: {header(msg, h)}")
+                    names = file_names(msg)
+                    if names:
+                        print("Attachments: " + ", ".join(names))
+                    print("\n" + body_text(msg).strip() + "\n")
+                if n in (args.save or []):
+                    out = os.path.join(args.out, f"message-{n}.eml")
+                    with open(out, "xb") as o:  # never overwrites
+                        o.write(raw.split(b"\n", 1)[1])
+                    print(f"Saved {out}", file=sys.stderr)
+                if not left:
+                    break
+            if left:
+                print("Not in this mailbox: " + ", ".join(map(str, sorted(left))), file=sys.stderr)
+            return 1 if left else 0
+        count = 0
+        for n, _, r in find_messages(f, args.search or "", args.sender, args.since, args.until):
+            count += 1
+            clip = f"  [{len(r['attachments'])} attached]" if r["attachments"] else ""
+            print(json.dumps(r, ensure_ascii=False) if args.json else f"{n:>7}  {r['date'] or '?':10}  {r['from'][:34]:34}  {r['subject'][:70]}{clip}")
+        print(f"{count} email(s)", file=sys.stderr)
+    return 0
+
+
 def inspect_mbox(path: str, size: int, max_messages: int = 0) -> dict:
     msg_count = 0
     gmail_label_msgs = 0
@@ -88,10 +271,13 @@ def inspect_mbox(path: str, size: int, max_messages: int = 0) -> dict:
     earliest = None
     latest = None
     in_headers = False
+    loose = None
 
     with open(path, "rb") as f:
         for line in f:
-            if line.startswith(b"From "):
+            if loose is None:
+                loose = not is_separator(line, False)
+            if is_separator(line, loose):
                 msg_count += 1
                 in_headers = True
                 if max_messages and msg_count > max_messages:
@@ -234,13 +420,33 @@ def print_human(res: dict) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="pst-mbox-inspect",
-        description="Offline health and metadata inspector for Outlook PST/OST, MBOX, EML, and Google Takeout archives.",
+        description="Open, search and save emails from MBOX files and Google Takeout archives of any size, and check Outlook PST/OST files. Offline.",
     )
     ap.add_argument("files", nargs="+", help="One or more .pst, .ost, .mbox, .eml, .zip, or .tgz archive files")
+    mail = ap.add_argument_group("open and search one MBOX file, or the largest one inside a Google Takeout ZIP or TGZ")
+    mail.add_argument("--list", action="store_true", help="List every email: number, date, sender, subject")
+    mail.add_argument("--search", metavar="WORDS", help="List emails with all these words; \"two words\" in quotes stay together")
+    mail.add_argument("--from", dest="sender", metavar="TEXT", default="", help="Only emails whose sender contains this")
+    mail.add_argument("--since", metavar="YYYY-MM-DD", default="", help="Only emails from this day on")
+    mail.add_argument("--until", metavar="YYYY-MM-DD", default="", help="Only emails up to this day")
+    mail.add_argument("--show", metavar="N", type=int, action="append", help="Read email number N")
+    mail.add_argument("--save", metavar="N", type=int, action="append", help="Save email number N with its attachments as message-N.eml")
+    mail.add_argument("--out", metavar="DIR", default=".", help="Folder for --save (default: this one)")
     ap.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     ap.add_argument("--max-messages", type=int, default=0, help="Stop scanning MBOX after N messages (0 = full scan)")
     ap.add_argument("--version", action="version", version=f"pst-mbox-inspect {VERSION}")
     args = ap.parse_args(argv)
+
+    if args.list or args.search or args.sender or args.since or args.until or args.show or args.save:
+        if len(args.files) != 1:
+            ap.error("open one mailbox at a time")
+        if args.files[0].lower().endswith((".pst", ".ost")):
+            ap.error("this tool checks PST and OST files but does not read their emails; see https://www.evermail.ai/guides/open-large-pst-file")
+        try:
+            return read_mail(args)
+        except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as e:
+            print(f"pst-mbox-inspect: {e}", file=sys.stderr)
+            return 1
 
     results = []
     for path in args.files:
@@ -257,4 +463,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except BrokenPipeError:  # e.g. piped into head
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

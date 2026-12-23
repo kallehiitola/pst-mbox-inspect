@@ -1,68 +1,95 @@
-# `pst-mbox-inspect`
+# Evermail MBOX Viewer (`pst-mbox-inspect`)
 
-Fast, zero-dependency, 100% offline CLI utility to inspect Outlook `.pst` / `.ost`, `.mbox`, `.eml`, and Google Takeout `.zip` / `.tgz` email archives on macOS, Linux, and Windows.
+**Open, search and read multi-gigabyte MBOX files and Google Takeout ZIPs on Windows, macOS and Linux. Nothing is uploaded, nothing is imported, and your file is never changed.**
 
-No files leave your computer. Works with Python 3 standard library only.
+It also checks Outlook `.pst` and `.ost` files: does the file have a valid header, which format is it, and how close is it to Outlook's size limit.
 
-## What it checks
+One Python file, no dependencies, MIT licence. Made by [Evermail](https://www.evermail.ai/?utm_source=github-pst-mbox-inspect), the email archive search service from Finland.
 
-- **Outlook `.pst` and `.ost` files:** Verifies the `!BDN` binary header, detects legacy ANSI (2 GB Outlook limit) vs Unicode (50 GB default Outlook limit), detects internal encoding, and reports Outlook size-limit health.
-- **MBOX files (Google Takeout, Thunderbird, Apple Mail):** Streams multi-gigabyte files in constant memory to count messages, report date range, detect `X-Gmail-Labels`, and rank top sender domains.
-- **Standalone `.eml` files:** Prints sender, recipient, date, subject, and attachment count.
-- **Google Takeout `.zip` and `.tgz` containers:** Lists nested `.mbox`, `.pst`, and `.eml` files and uncompressed sizes without extracting gigabytes onto your SSD.
+## Open a large MBOX file
+
+```sh
+# List every email: number, date, sender, subject
+pst-mbox-inspect --list "All mail Including Spam and Trash.mbox"
+
+# Find emails with both words, or with an exact phrase
+pst-mbox-inspect --search "invoice acme" mail.mbox
+pst-mbox-inspect --search '"quarterly budget"' mail.mbox
+
+# Narrow by sender and date
+pst-mbox-inspect --from anna --since 2019-01-01 --until 2019-12-31 mail.mbox
+
+# Read email number 5017, then save it with its attachments as an .eml file
+pst-mbox-inspect --show 5017 mail.mbox
+pst-mbox-inspect --save 5017 --out ~/Desktop mail.mbox
+```
+
+The file is read from start to end, one message at a time, so a mailbox far larger than your computer's memory opens. Search looks in the sender, recipients, subject, text and attachment names, and reads encoded and HTML-only emails as text. It does not look inside attached files.
+
+## Open a Google Takeout ZIP without unpacking it
+
+```sh
+pst-mbox-inspect --search "boarding pass" takeout-20261223T090000Z-001.zip
+```
+
+The largest mailbox inside the `.zip` or `.tgz` is read straight from the archive. Run the tool with no options to see every mail file inside.
+
+## Check an Outlook PST or OST file
+
+```sh
+pst-mbox-inspect archive.pst
+```
+
+You see whether the file has a valid Outlook header, whether it is the old ANSI format (2 GB limit) or Unicode (50 GB default limit), and how much room is left. This tool does **not** read the emails inside a PST or OST. For that:
+
+- **Without installing anything:** [upload the PST to Evermail](https://www.evermail.ai/guides/open-large-pst-file?utm_source=github-pst-mbox-inspect) and search it in your browser, on Windows or Mac, with no Outlook. Files are processed in the EU.
+- **On your own computer:** `readpst` from [libpst](https://www.five-ten-sg.com/libpst/) turns a PST into MBOX files, which this viewer then opens: `readpst -r -o out archive.pst`
 
 ## Install
 
-### macOS and Linux (Homebrew)
+**macOS and Linux (Homebrew)**
 
 ```sh
 brew tap kallehiitola/evermail
 brew install pst-mbox-inspect
 ```
 
-### Direct download (any OS with Python 3)
+**Windows, or without Homebrew.** You need [Python](https://www.python.org/downloads/) 3.9 or newer.
 
 ```sh
 git clone https://github.com/kallehiitola/pst-mbox-inspect.git
-./pst-mbox-inspect/bin/pst-mbox-inspect archive.pst
+python pst-mbox-inspect/bin/pst-mbox-inspect --list mail.mbox
 ```
 
-## Usage
+## Which tool for which job
+
+| You want to | Use |
+|---|---|
+| Find or read a few emails in a big MBOX or Takeout ZIP, offline | This viewer |
+| Look inside an MBOX or Takeout ZIP in the browser, with no install | [Evermail's free MBOX inspector](https://www.evermail.ai/tools/mbox-checker?utm_source=github-pst-mbox-inspect) (the file stays on your computer) |
+| Search years of PST, OST or MBOX mail again and again, or together with colleagues | [Evermail](https://www.evermail.ai/guides/open-large-mbox-file?utm_source=github-pst-mbox-inspect): upload once, search in the browser |
+| Ask Claude about the mail in an old archive | [Evermail's MCP server](https://www.evermail.ai/guides/connect-ai-to-gmail-takeout-and-pst?utm_source=github-pst-mbox-inspect) |
+| Move the mail into a mail program | Thunderbird or Apple Mail |
+
+## For scripts
+
+`--json` gives one JSON object per email with `--list` and `--search`, and one report per file without them.
 
 ```sh
-# Inspect an Outlook PST or OST file (checks 2 GB ANSI / 50 GB Unicode Outlook limit)
-pst-mbox-inspect archive.pst
-
-# Stream a large Google Takeout or Thunderbird MBOX file
-pst-mbox-inspect "All mail Including Spam and Trash.mbox"
-
-# Inspect a Google Takeout ZIP without extracting
-pst-mbox-inspect takeout-2026.zip
-
-# Machine-readable JSON output
-pst-mbox-inspect --json archive.pst takeout.mbox
+pst-mbox-inspect --json --search invoice mail.mbox
+pst-mbox-inspect --json archive.pst takeout.zip
 ```
-
-## Need full-text search, browser viewing, or AI search?
-
-`pst-mbox-inspect` inspects archive health and metadata offline. When you need to open or search inside large archives without Outlook:
-
-- **Free browser-local tools (no account):** Inspect [MBOX & Google Takeout](https://www.evermail.ai/tools/mbox-checker?utm_source=github-pst-mbox-inspect), [EML](https://www.evermail.ai/tools/eml-viewer?utm_source=github-pst-mbox-inspect), [OST](https://www.evermail.ai/tools/ost-checker?utm_source=github-pst-mbox-inspect), or [PST](https://www.evermail.ai/tools/pst-checker?utm_source=github-pst-mbox-inspect) files.
-- **Full-text search & Claude MCP for large archives (up to 100 GB per file):** [Evermail](https://www.evermail.ai/guides/open-large-pst-file?utm_source=github-pst-mbox-inspect) processes PST, OST, MBOX, EML, MSG, and Google Takeout archives on EU Azure servers (with optional Zero-Access browser encryption and hosted MCP at `https://mcp.evermail.ai/mcp`).
-- **Offline CLI conversion on Mac/Linux:** `brew install libpst && readpst -r -o out archive.pst` converts a PST to local MBOX folders for Apple Mail or Thunderbird.
 
 ## Guides
 
+- [How to open and search a large MBOX file](https://www.evermail.ai/guides/open-large-mbox-file?utm_source=github-pst-mbox-inspect)
 - [How to open a large PST file without Outlook](https://www.evermail.ai/guides/open-large-pst-file?utm_source=github-pst-mbox-inspect)
 - [How to open a PST file on Mac without Outlook](https://www.evermail.ai/guides/open-pst-file-on-mac?utm_source=github-pst-mbox-inspect)
-- [How to open and search a large MBOX file](https://www.evermail.ai/guides/open-large-mbox-file?utm_source=github-pst-mbox-inspect)
-- [Convert PST to PDF online](https://www.evermail.ai/convert/pst-to-pdf?utm_source=github-pst-mbox-inspect): pick emails from an Outlook file and save up to 200 as one PDF
-- [Convert MBOX to PDF online](https://www.evermail.ai/convert/mbox-to-pdf?utm_source=github-pst-mbox-inspect): the same for Gmail, Google Takeout, Thunderbird and Apple Mail files
-- [Connect Claude to Gmail Takeout or Outlook PST via MCP](https://www.evermail.ai/guides/connect-ai-to-gmail-takeout-and-pst?utm_source=github-pst-mbox-inspect)
-- [Technical reference: Outlook PST & OST size limits, orphaned OST recovery, and large Takeout MBOX](docs/outlook-pst-ost-limits-and-orphaned-ost.md)
+- [Google Takeout email too big to open](https://www.evermail.ai/guides/google-takeout-email-too-big-to-open?utm_source=github-pst-mbox-inspect)
+- [Convert PST to PDF](https://www.evermail.ai/convert/pst-to-pdf?utm_source=github-pst-mbox-inspect) and [MBOX to PDF](https://www.evermail.ai/convert/mbox-to-pdf?utm_source=github-pst-mbox-inspect)
 - [How to open an orphaned Outlook OST file without Exchange](https://www.evermail.ai/guides/open-orphaned-ost-file-without-exchange?utm_source=github-pst-mbox-inspect)
-- [Google Takeout email file too big to open](https://www.evermail.ai/guides/google-takeout-email-too-big-to-open?utm_source=github-pst-mbox-inspect)
+- [Outlook PST and OST size limits, and orphaned OST files](docs/outlook-pst-ost-limits-and-orphaned-ost.md)
 
-## License
+## Licence
 
-MIT — maintained by [Ludoitte Oy](https://www.evermail.ai/?utm_source=github-pst-mbox-inspect).
+MIT. Maintained by Ludoitte Oy, the company behind Evermail.
