@@ -83,7 +83,7 @@ python pst-mbox-inspect/bin/pst-mbox-inspect --list mail.mbox
 |---|---|
 | Find or read a few emails in a big MBOX or Takeout ZIP, offline | This viewer |
 | Search a PST or OST offline | readpst, then this viewer |
-| Read a PST, OST or MBOX file in the browser, with no install and no upload | [Evermail's free viewer](https://www.evermail.ai/formats/pst?utm_source=github-pst-mbox-inspect) |
+| Read a PST, OST or MBOX file in the browser, with no install and no upload | Evermail's free [PST viewer for Mac](https://www.evermail.ai/formats/pst-viewer-mac?utm_source=github-pst-mbox-inspect), [MBOX viewer for Windows](https://www.evermail.ai/formats/mbox-viewer-windows?utm_source=github-pst-mbox-inspect) or [PST viewer for any computer](https://www.evermail.ai/formats/pst?utm_source=github-pst-mbox-inspect) |
 | Look inside an MBOX or Takeout ZIP in the browser, with no install | [Evermail's free MBOX inspector](https://www.evermail.ai/tools/mbox-checker?utm_source=github-pst-mbox-inspect) (the file stays on your computer) |
 | Search years of PST, OST or MBOX mail again and again, or together with colleagues | [Evermail](https://www.evermail.ai/guides/open-large-mbox-file?utm_source=github-pst-mbox-inspect): upload once, search in the browser |
 | Ask Claude about the mail in an old archive | [Evermail's MCP server](https://www.evermail.ai/guides/connect-ai-to-gmail-takeout-and-pst?utm_source=github-pst-mbox-inspect) |
