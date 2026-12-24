@@ -18,7 +18,7 @@ import sys
 import tarfile
 import zipfile
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PST_MAGIC = b"!BDN"
 OUTLOOK_ANSI_LIMIT_GB = 2.0
 OUTLOOK_UNICODE_DEFAULT_GB = 50.0
@@ -226,7 +226,44 @@ def find_messages(f, query: str = "", sender: str = "", since: str = "", until: 
         yield n, msg, r
 
 
+def print_matches(args, f, mailbox: str = "") -> int:
+    """Print the emails asked for. In a folder of mailboxes, name the file each one is in."""
+    count = 0
+    for n, _, r in find_messages(f, args.search or "", args.sender, args.since, args.until):
+        count += 1
+        if mailbox:
+            r["mailbox"] = mailbox
+            if count == 1 and not args.json:
+                print(f"\n{clean(mailbox)}")
+        clip = f"  [{len(r['attachments'])} attached]" if r["attachments"] else ""
+        print(json.dumps(r, ensure_ascii=False) if args.json else f"{n:>7}  {r['date'] or '?':10}  {r['from'][:34]:34}  {r['subject'][:70]}{clip}")
+    return count
+
+
+def read_folder(args) -> int:
+    """List or search every MBOX file in a folder and its subfolders, such as the one readpst writes from a PST."""
+    boxes = []
+    for folder, _, names in os.walk(args.files[0]):
+        for path in (os.path.join(folder, name) for name in names):
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    if f.read(5) == b"From ":
+                        boxes.append(path)
+    if not boxes:
+        raise ValueError(f"No MBOX file in {args.files[0]}")
+    if args.show or args.save:
+        raise ValueError("--show and --save need one mailbox file, not a folder")
+    count = 0
+    for path in sorted(boxes):
+        with open(path, "rb") as f:
+            count += print_matches(args, f, path)
+    print(f"{count} email(s) in {len(boxes)} mailbox(es)", file=sys.stderr)
+    return 0
+
+
 def read_mail(args) -> int:
+    if os.path.isdir(args.files[0]):
+        return read_folder(args)
     with open_mailbox(args.files[0]) as (f, name):
         print(f"Mailbox: {clean(name)}", file=sys.stderr)
         if args.show or args.save:
@@ -255,12 +292,7 @@ def read_mail(args) -> int:
             if left:
                 print("Not in this mailbox: " + ", ".join(map(str, sorted(left))), file=sys.stderr)
             return 1 if left else 0
-        count = 0
-        for n, _, r in find_messages(f, args.search or "", args.sender, args.since, args.until):
-            count += 1
-            clip = f"  [{len(r['attachments'])} attached]" if r["attachments"] else ""
-            print(json.dumps(r, ensure_ascii=False) if args.json else f"{n:>7}  {r['date'] or '?':10}  {r['from'][:34]:34}  {r['subject'][:70]}{clip}")
-        print(f"{count} email(s)", file=sys.stderr)
+        print(f"{print_matches(args, f)} email(s)", file=sys.stderr)
     return 0
 
 
@@ -423,7 +455,7 @@ def main(argv=None) -> int:
         description="Open, search and save emails from MBOX files and Google Takeout archives of any size, and check Outlook PST/OST files. Offline.",
     )
     ap.add_argument("files", nargs="+", help="One or more .pst, .ost, .mbox, .eml, .zip, or .tgz archive files")
-    mail = ap.add_argument_group("open and search one MBOX file, or the largest one inside a Google Takeout ZIP or TGZ")
+    mail = ap.add_argument_group("open and search one MBOX file, a folder of them, or the largest one inside a Google Takeout ZIP or TGZ")
     mail.add_argument("--list", action="store_true", help="List every email: number, date, sender, subject")
     mail.add_argument("--search", metavar="WORDS", help="List emails with all these words; \"two words\" in quotes stay together")
     mail.add_argument("--from", dest="sender", metavar="TEXT", default="", help="Only emails whose sender contains this")
@@ -448,6 +480,9 @@ def main(argv=None) -> int:
             print(f"pst-mbox-inspect: {e}", file=sys.stderr)
             return 1
 
+    for path in args.files:
+        if os.path.isdir(path):
+            ap.error(f"{path} is a folder; add --list or --search to read the mailboxes in it")
     results = []
     for path in args.files:
         results.append(inspect_file(path, max_messages=args.max_messages))

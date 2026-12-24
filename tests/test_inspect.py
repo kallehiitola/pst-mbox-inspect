@@ -3,6 +3,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import struct
@@ -173,6 +174,26 @@ class ReadMailTests(unittest.TestCase):
             code, out, err = self.run_main("--search", "budget", path)
             self.assertEqual((code, len(out.splitlines())), (0, 2), path)
             self.assertIn("All mail.mbox", err)
+
+    def test_folder_from_readpst_is_searched_as_one(self):
+        out_dir = os.path.join(self.dir.name, "out")
+        for name in ("Inbox", "Sent Items"):
+            os.makedirs(os.path.join(out_dir, name))
+            pathlib.Path(out_dir, name, "mbox").write_bytes(MBOX)
+        pathlib.Path(out_dir, "Inbox", "calendar").write_text("BEGIN:VCALENDAR")
+        code, out, err = self.run_main("--search", "budget", out_dir)
+        inbox = os.path.join(out_dir, "Inbox", "mbox")
+        self.assertEqual((code, out.count("mbox\n")), (0, 2))
+        self.assertIn(inbox, out)
+        self.assertIn("4 email(s) in 2 mailbox(es)", err)
+        _, out, _ = self.run_main("--json", "--search", "budget", out_dir)
+        self.assertEqual(json.loads(out.splitlines()[0])["mailbox"], inbox)
+        self.assertEqual(self.run_main("--show", "1", out_dir)[0], 1)
+        self.assertEqual(self.run_main("--list", self.dir.name + "/out/Sent Items/")[0], 0)
+        os.mkdir(os.path.join(self.dir.name, "empty"))
+        self.assertIn("No MBOX file", self.run_main("--list", os.path.join(self.dir.name, "empty"))[2])
+        with self.assertRaises(SystemExit):
+            self.run_main(out_dir)
 
     def test_other_files_get_a_plain_refusal(self):
         code, _, err = self.run_main("--list", SCRIPT)
