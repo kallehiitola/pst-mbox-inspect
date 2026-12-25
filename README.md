@@ -54,6 +54,17 @@ pst-mbox-inspect --show 14 "out/Personal Folders/Inbox/mbox"
 
 **Don't want to convert it?** [Evermail's free PST viewer](https://www.evermail.ai/formats/pst?utm_source=github-pst-mbox-inspect) opens the PST or OST in your browser, on Windows, Mac or Linux. No Outlook, no account, no upload.
 
+## Import a large MBOX or a PST into Thunderbird
+
+Want the mail in a mail program instead? Thunderbird takes MBOX files with the free add-on [ImportExportTools NG](https://addons.thunderbird.net/addon/importexporttools-ng/). We tested version 15.0.4 with Thunderbird 162 on 25 December 2026:
+
+| MBOX file | What happens |
+|---|---|
+| 5.2 GB, 52,739 emails | Imported whole. The old 4 GB limit is gone |
+| Over 50 GB | Skipped. You get an empty folder with the file's name |
+
+For a PST, convert it with `readpst -o out archive.pst`, **without `-r`**. You get `Inbox.mbox`, `Sent Items.mbox` and so on, and the add-on imports the whole folder at once (**Import mbox Files**, **All mbox Files from directory**). With `-r` every file is called `mbox`, and so are the folders in Thunderbird. All the clicks: [import MBOX and PST files into Thunderbird](https://www.evermail.ai/guides/import-mbox-pst-thunderbird?utm_source=github-pst-mbox-inspect).
+
 ## Check an Outlook PST or OST file
 
 ```sh
@@ -87,7 +98,7 @@ python pst-mbox-inspect/bin/pst-mbox-inspect --list mail.mbox
 | Look inside an MBOX or Takeout ZIP in the browser, with no install | [Evermail's free MBOX inspector](https://www.evermail.ai/tools/mbox-checker?utm_source=github-pst-mbox-inspect) (the file stays on your computer) |
 | Search years of PST, OST or MBOX mail again and again, or together with colleagues | [Evermail](https://www.evermail.ai/guides/open-large-mbox-file?utm_source=github-pst-mbox-inspect): upload once, search in the browser |
 | Ask Claude about the mail in an old archive | [Evermail's MCP server](https://www.evermail.ai/guides/connect-ai-to-gmail-takeout-and-pst?utm_source=github-pst-mbox-inspect) |
-| Move the mail into a mail program | Thunderbird or Apple Mail |
+| Move the mail into a mail program | Thunderbird or Apple Mail: [how to import](https://www.evermail.ai/guides/import-mbox-pst-thunderbird?utm_source=github-pst-mbox-inspect) |
 
 ## For scripts
 
